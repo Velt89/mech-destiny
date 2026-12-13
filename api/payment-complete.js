@@ -1,6 +1,7 @@
 'use strict';
 const { sendJson, readJsonBody, methodNotAllowed } = require('./_lib/http');
 const store = require('./_lib/store');
+const { requireIdentity } = require('./_lib/auth');
 const pi = require('./_lib/pi');
 
 /**
@@ -22,8 +23,12 @@ module.exports = async function handler(req, res) {
   if (body._parseError) return sendJson(res, 400, { error: 'invalid JSON body' });
   if (!body.paymentId) return sendJson(res, 400, { error: 'paymentId is required' });
   if (!body.uid) return sendJson(res, 400, { error: 'uid is required' });
+  if (!(await requireIdentity(res, body, { allowGuest: false }))) return;
   if (!(await store.requireLoad(res))) return;
   const existing = store.getPayment(body.paymentId);
+  if (existing && existing.uid && existing.uid !== body.uid) {
+    return sendJson(res, 401, { error: 'payment belongs to a different Pi account' });
+  }
   if (existing && existing.status === 'completed') {
     return sendJson(res, 200, { ok: true, alreadyCompleted: true, status: 'completed' });
   }

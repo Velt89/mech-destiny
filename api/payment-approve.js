@@ -1,6 +1,7 @@
 'use strict';
 const { sendJson, readJsonBody, methodNotAllowed } = require('./_lib/http');
 const store = require('./_lib/store');
+const { requireIdentity } = require('./_lib/auth');
 const pi = require('./_lib/pi');
 
 /**
@@ -18,6 +19,7 @@ module.exports = async function handler(req, res) {
   if (body._parseError) return sendJson(res, 400, { error: 'invalid JSON body' });
   if (!body.paymentId) return sendJson(res, 400, { error: 'paymentId is required' });
   if (!body.uid) return sendJson(res, 400, { error: 'uid is required' });
+  if (!(await requireIdentity(res, body, { allowGuest: false }))) return;
   if (!(await store.requireLoad(res))) return;
   if (body.kind === 'draw') {
     const cfg = store.DRAW_ODDS[body.drawType];

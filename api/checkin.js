@@ -1,6 +1,7 @@
 'use strict';
 const { sendJson, readJsonBody, methodNotAllowed } = require('./_lib/http');
 const store = require('./_lib/store');
+const { requireIdentity } = require('./_lib/auth');
 
 /**
  * POST /api/checkin — idempotent daily check-in.
@@ -18,6 +19,7 @@ module.exports = async function handler(req, res) {
   if (!body.uid || typeof body.uid !== 'string') {
     return sendJson(res, 400, { error: 'uid is required' });
   }
+  if (!(await requireIdentity(res, body))) return;
   if (!(await store.requireLoad(res))) return;
   const result = store.claimDaily(body.uid, body.username);
   if (!(await store.requireSave(res))) return;

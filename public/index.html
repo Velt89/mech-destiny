@@ -4,23 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mech Destiny — merge, battle, forge your machine</title>
-  <meta name="description" content="Mech Destiny (working title): check in daily for random-stat parts, merge them up, battle with absolute stakes, forge Ethereals, and trade in the Pi shop. Built for the Pi Next Hackathon 2026.">
+  <meta name="description" content="Mech Destiny: check in daily for random-stat parts, merge them up, battle with absolute stakes, forge Ethereals, and trade in the Pi shop. Built for the Pi Next Hackathon 2026.">
+  <meta name="theme-color" content="#0b0620">
   <!-- Pi SDK — loaded dynamically by app.js so the page still works on PiNet
        (browse-only) when the SDK is unavailable. Pi.init runs before any Pi call. -->
   <link rel="stylesheet" href="/styles.css">
-  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="icon" id="favicon" type="image/png">
+  <!-- Art ships embedded in /assets.js (base64) — see header there. -->
 </head>
 <body>
   <header class="topbar">
-    <img src="/logo.svg" alt="" class="logo" width="36" height="36">
-    <div>
-      <h1>Mech Destiny</h1>
-      <p class="subtitle">Merge parts. Battle for keeps. Forge an Ethereal. — working title for the Pi Next Hackathon 2026</p>
+    <img data-asset="icon-192" alt="" class="logo" width="40" height="40">
+    <div class="brand">
+      <h1>MECH DESTINY</h1>
+      <p class="subtitle">Merge parts. Battle for keeps. Forge an Ethereal.</p>
     </div>
     <span id="envBadge" class="badge">…</span>
+    <button id="muteBtn" class="icon-btn" type="button" aria-label="Toggle sound" title="Sound on/off">🔊</button>
   </header>
 
   <main>
+    <div class="view active" id="view-home" data-view="home">
+    <!-- Hero stage: your mech on the forge arena. Ethereal form art when an
+         Ethereal core is equipped, base form otherwise (guest = base). -->
+    <section class="hero" id="heroCard" aria-label="Your mech">
+      <img class="hero-bg" data-asset="forge-bg" alt="">
+      <div class="hero-shade"></div>
+      <img id="heroImg" class="hero-mech" data-asset="hero" alt="Your mech">
+      <div class="hero-form" id="heroForm">BASE FORM</div>
+      <div class="hero-power">
+        <span class="hero-power-label">MACHINE POWER</span>
+        <span class="hero-power-value" id="heroPower">—</span>
+      </div>
+      <div class="hud">
+        <span class="hud-chip">🤖 <strong id="hudName">Pioneer</strong></span>
+        <span class="hud-chip">🔥 <strong id="hudStreak">0</strong> day streak</span>
+        <span class="hud-chip">⭐ <strong id="hudPoints">0</strong> pts</span>
+        <span class="hud-chip">🧩 <strong id="hudFragments">0</strong> fragments</span>
+      </div>
+    </section>
+
     <!-- PiNet / Pi Browser status. This whole page is the public, browse-only surface:
          anyone can read it; Pi-gated actions ask you to open it in Pi Browser. -->
     <section id="piStatus" class="card notice">
@@ -33,7 +56,7 @@
       <p id="authState">Not signed in. Sign in with Pi to save your machine, parts and leaderboard spot. No email, no password — Pi Authentication only.</p>
       <div class="row">
         <button id="signInBtn" class="btn primary" disabled>Sign in with Pi</button>
-        <button id="guestBtn" class="btn">Try as guest (preview only)</button>
+        <button id="guestBtn" class="btn ghost">Try as guest (preview only)</button>
       </div>
       <p class="fineprint">Guest preview lets you try the game in this browser. Guest progress is not tied to a Pi account and does not count for the leaderboard prizes.</p>
       <dl id="profileBox" class="profile" hidden>
@@ -52,15 +75,41 @@
     </section>
 
     <section class="card" id="checkinCard">
-      <h2>Daily check-in</h2>
-      <p>One check-in per UTC day: <strong>+50 points</strong>, plus <strong>+10 per streak day</strong> (cap +70), and <strong>+1 random part</strong>. Streak milestones: <strong>day 3 → Rare, day 7 → Epic, day 14 → Legendary</strong>. Miss a day and your streak resets to day 1. Your first check-in grants your <strong>Base Machine</strong>.</p>
-      <button id="checkinBtn" class="btn primary" disabled>Check in today</button>
+      <h2>🔥 Daily check-in</h2>
+      <div class="streak-track" aria-hidden="true">
+        <div class="streak-fill" id="streakFill"></div>
+        <span class="streak-mark rare" style="left:21.4%" title="Day 3: Rare">3</span>
+        <span class="streak-mark epic" style="left:50%" title="Day 7: Epic">7</span>
+        <span class="streak-mark legendary" style="left:100%" title="Day 14: Legendary">14</span>
+      </div>
+      <p class="streak-caption" id="streakCaption">Streak milestones: day 3 → Rare, day 7 → Epic, day 14 → Legendary.</p>
+      <p>One check-in per UTC day: <strong>+50 points</strong>, plus <strong>+10 per streak day</strong> (cap +70), and <strong>+1 random part</strong>. Miss a day and your streak resets to day 1. Your first check-in grants your <strong>Base Machine</strong>.</p>
+      <button id="checkinBtn" class="btn primary big" disabled>Check in today</button>
       <p id="checkinMsg" class="msg" aria-live="polite"></p>
     </section>
 
+
+    <section class="card">
+      <h2>How it works</h2>
+      <ol class="howto">
+        <li>Open this app in <strong>Pi Browser</strong> and sign in with Pi.</li>
+        <li>Check in once a day — day 1 gives you a Base Machine and a part; day 3, 7 and 14 give guaranteed Rare, Epic and Legendary parts.</li>
+        <li>Merge identical parts to climb rarities. Battle once a day — first you see the enemy's power, then you fight, reroll once, or surrender (−25 pts, keep your parts) after the reroll. The loser loses a part.</li>
+        <li>Forge Ethereals from 5 Blueprint Fragments + a Legendary, or try a pay draw (minimum Rare, Ethereal Fate pity applies).</li>
+        <li>Sell duplicates and trade in the shop. Climb the weekly match ranking for a share of the reward pool.</li>
+      </ol>
+      <p class="fineprint">Mech Destiny is a hackathon entry (Pi Next 2026). It is not affiliated with Pi Network. <a href="/privacy.html">Privacy policy</a> · <a href="/terms.html">Terms of Service</a></p>
+    </section>
+
+    <footer>
+    <p>Mech Destiny — Pi Next Hackathon 2026, submission deadline Jan 5, 2027 11:59 PM PST.</p>
+  </footer>
+    </div>
+
+    <div class="view" id="view-parts" data-view="parts">
     <section class="card" id="inventoryCard">
-      <h2>Your machine &amp; parts</h2>
-      <p>Every part has randomly rolled Power / Speed / Armor. Merge 2 identical parts (same type and rarity) into 1 part, one rarity up. Tick two identical parts, then merge. Inventory cap: <strong>50 parts</strong>.</p>
+      <h2>⚙️ Your machine &amp; parts</h2>
+      <p>Every part has randomly rolled Power / Speed / Armor. Tap two identical parts (same type and rarity), then merge them one rarity up. Inventory cap: <strong>50 parts</strong>. Ethereal parts can be equipped as cores (max 3).</p>
       <div id="inventoryList"><p>Sign in or try as guest to see your parts.</p></div>
       <div class="row">
         <button id="mergeBtn" class="btn primary" disabled>Merge selected (2)</button>
@@ -70,28 +119,62 @@
       <p id="equipMsg" class="msg" aria-live="polite"></p>
     </section>
 
-    <section class="card" id="battleCard">
-      <h2>Battle — absolute stakes</h2>
+    </div>
+
+    <div class="view" id="view-arena" data-view="arena">
+    <section class="card arena-card" id="battleCard">
+      <h2>⚔️ Arena — absolute stakes</h2>
       <p>One free battle a day. First you see the enemy — their power and stats — then you choose: fight, reroll the opponent once, or (after the reroll) surrender for −25 points and keep your parts. <strong>Lose and you lose a part. Win and you take one</strong> — plus a Blueprint Fragment (2 on a 3-win streak). Ethereal never drops from battle.</p>
-      <button id="battleFindBtn" class="btn primary" disabled>Find opponent (free)</button>
+      <button id="battleFindBtn" class="btn primary big" disabled>Find opponent (free)</button>
+
       <div id="battlePreview" hidden>
-        <h3>Enemy first</h3>
-        <p><strong>Enemy: <span id="battleEnemyName">—</span></strong></p>
-        <p>Enemy Power: <strong id="battleEnemyPower">—</strong> · Speed <span id="battleEnemySpeed">—</span> · Armor <span id="battleEnemyArmor">—</span> · Score <span id="battleEnemyScore">—</span></p>
-        <p id="battleEnemyParts" class="fineprint">—</p>
-        <p>Your Power: <strong id="battleMyPower">—</strong> · Speed <span id="battleMySpeed">—</span> · Armor <span id="battleMyArmor">—</span> · Score <span id="battleMyScore">—</span></p>
-        <div class="row">
-          <button id="battleFightBtn" class="btn primary" disabled>Fight</button>
-          <button id="battleRerollBtn" class="btn" disabled>Reroll opponent (1 left)</button>
-          <button id="battleSurrenderBtn" class="btn" disabled hidden>Surrender (−25 pts, keep your parts)</button>
+        <div class="stage" id="battleStage">
+          <img class="stage-bg" data-asset="forge-bg" alt="">
+          <div class="stage-shade"></div>
+          <div class="stage-title">ARENA<span>Daily battle · winner takes a part</span></div>
+          <div class="fighters">
+            <img id="battleHeroImg" class="fighter me" data-asset="hero" alt="Your mech">
+            <img id="battleRivalImg" class="fighter foe" data-asset="rival-rust9" alt="Rival mech">
+            <div class="vs" id="battleVs">VS</div>
+            <div class="hit-flash" id="hitFlash"></div>
+          </div>
+          <div class="battle-result" id="battleResult" hidden></div>
+          <div class="stat-cards">
+            <div class="stat-card me-card">
+              <div class="stat-name">YOUR MECH</div>
+              <div class="stat-pow me-pow" id="battleMyPower">—</div>
+              <div class="stat-sub">SPD <span id="battleMySpeed">—</span> · ARM <span id="battleMyArmor">—</span><br>Score <span id="battleMyScore">—</span></div>
+              <div class="hp"><i id="myHpFill" class="fill-me"></i></div>
+            </div>
+            <div class="stat-card foe-card">
+              <div class="stat-name" id="battleEnemyName">—</div>
+              <div class="stat-pow foe-pow" id="battleEnemyPower">—</div>
+              <div class="stat-sub">SPD <span id="battleEnemySpeed">—</span> · ARM <span id="battleEnemyArmor">—</span><br>Score <span id="battleEnemyScore">—</span></div>
+              <div class="hp"><i id="foeHpFill" class="fill-foe"></i></div>
+            </div>
+          </div>
+        </div>
+        <div id="battleEnemyParts" class="enemy-parts"></div>
+        <p class="stakes" id="battleStakes"></p>
+        <button id="battleFightBtn" class="btn fight" disabled>⚔ FIGHT</button>
+        <div class="row battle-row">
+          <button id="battleRerollBtn" class="btn ghost" disabled>Reroll opponent (1 left)</button>
+          <button id="battleSurrenderBtn" class="btn ghost surrender" disabled hidden>Surrender (−25 pts, keep your parts)</button>
         </div>
         <p id="battleRerollNote" class="fineprint">You get 1 reroll per match. Surrender unlocks after you use it.</p>
       </div>
       <p id="battleMsg" class="msg" aria-live="polite"></p>
     </section>
 
-    <section class="card" id="forgeCard">
-      <h2>The Forge — craft an Ethereal</h2>
+    </div>
+
+    <div class="view" id="view-forge" data-view="forge">
+    <section class="card forge-card" id="forgeCard">
+      <div class="forge-head">
+        <img data-asset="forge-closeup" alt="">
+        <div class="forge-head-shade"></div>
+        <h2>🔨 The Forge — craft an Ethereal</h2>
+      </div>
       <p><strong>5 Blueprint Fragments + 1 Legendary part</strong> → 1 Ethereal of that type, with a rolled ability (Overdrive, Shield, or Magnet). Ethereal is never a free or battle drop. Max 3 Ethereals owned, max 3 equipped.</p>
       <div class="row">
         <select id="forgeSelect" aria-label="Legendary part to forge"></select>
@@ -101,20 +184,40 @@
     </section>
 
     <section class="card" id="drawCard">
-      <h2>Pay draws — Ethereal Fate</h2>
-      <p>Paid draws never drop Commons — minimum is <strong>Rare</strong>. <strong>Standard Draw 0.5 π</strong> (Rare 70 / Epic 22 / Legendary 7 / Ethereal 1%), <strong>Ethereal Forge 1 π</strong> (Rare 55 / Epic 30 / Legendary 12 / Ethereal 3%), <strong>10-pack 9 π</strong> (Forge rates, guaranteed at least 1 Legendary). 10% of every draw goes to the weekly reward pool.</p>
+      <h2>✨ Pay draws — Ethereal Fate</h2>
+      <p>Paid draws never drop Commons — minimum is <strong>Rare</strong>. 10% of every draw goes to the weekly reward pool.</p>
+      <div class="fate-meter" aria-hidden="true">
+        <div class="fate-fill" id="fateFill"></div>
+        <span class="fate-mark legendary" style="left:35.5%" title="11th draw: guaranteed Legendary+">◆</span>
+        <span class="fate-mark ethereal" style="left:100%" title="31st draw: guaranteed Ethereal">◆</span>
+      </div>
       <p id="fateText" class="msg">Ethereal Fate: sign in to see your pity counter.</p>
-      <div class="row">
-        <button id="drawStandardBtn" class="btn primary" disabled>Standard Draw (0.5 π)</button>
-        <button id="drawForgeBtn" class="btn primary" disabled>Ethereal Forge (1 π)</button>
-        <button id="drawPackBtn" class="btn primary" disabled>10-pack (9 π)</button>
+      <div class="draw-grid">
+        <button id="drawStandardBtn" class="draw-btn" disabled>
+          <span class="draw-name">Standard Draw</span>
+          <span class="draw-price">0.5 π</span>
+          <span class="draw-odds">Rare 70 · Epic 22<br>Legendary 7 · Ethereal 1%</span>
+        </button>
+        <button id="drawForgeBtn" class="draw-btn featured" disabled>
+          <span class="draw-name">Ethereal Forge</span>
+          <span class="draw-price">1 π</span>
+          <span class="draw-odds">Rare 55 · Epic 30<br>Legendary 12 · Ethereal 3%</span>
+        </button>
+        <button id="drawPackBtn" class="draw-btn" disabled>
+          <span class="draw-name">10-pack</span>
+          <span class="draw-price">9 π</span>
+          <span class="draw-odds">Forge rates ×10<br>≥1 Legendary guaranteed</span>
+        </button>
       </div>
       <p id="drawMsg" class="msg" aria-live="polite"></p>
       <p class="fineprint">Sandbox mode: test payments move no real Pi. Buttons stay disabled until the Pi SDK is ready in Pi Browser, and every payment asks you to confirm first.</p>
     </section>
 
+    </div>
+
+    <div class="view" id="view-shop" data-view="shop">
     <section class="card" id="shopCard">
-      <h2>Shop — sell &amp; trade parts for Pi</h2>
+      <h2>🛒 Shop — sell &amp; trade parts for Pi</h2>
       <p>Sell a duplicate part at a price you set, or make a trade offer to another player. Buying goes through a Pi payment; the part changes owner only after the payment completes.</p>
       <div class="row">
         <select id="listPartSelect" aria-label="Part to sell"></select>
@@ -129,30 +232,60 @@
     </section>
 
     <section class="card" id="leaderboardCard">
-      <h2>Match ranking &amp; reward pool</h2>
+      <h2>🏆 Match ranking &amp; reward pool</h2>
       <p>Ranked by wins this week (tie-break: Machine Power). Every week the top 3 split 10% of the reward pool: 1st 5%, 2nd 3%, 3rd 2%.</p>
-      <p id="poolText" class="msg">Reward pool: —</p>
+      <p id="poolText" class="msg pool">Reward pool: —</p>
       <ol id="leaderboard"><li>Loading…</li></ol>
-      <button id="refreshLbBtn" class="btn">Refresh</button>
+      <button id="refreshLbBtn" class="btn ghost">Refresh</button>
     </section>
 
-    <section class="card">
-      <h2>How it works</h2>
-      <ol class="howto">
-        <li>Open this app in <strong>Pi Browser</strong> and sign in with Pi.</li>
-        <li>Check in once a day — day 1 gives you a Base Machine and a part; day 3, 7 and 14 give guaranteed Rare, Epic and Legendary parts.</li>
-        <li>Merge identical parts to climb rarities. Battle once a day — first you see the enemy's power, then you fight, reroll once, or surrender (−25 pts, keep your parts) after the reroll. The loser loses a part.</li>
-        <li>Forge Ethereals from 5 Blueprint Fragments + a Legendary, or try a pay draw (minimum Rare, Ethereal Fate pity applies).</li>
-        <li>Sell duplicates and trade in the shop. Climb the weekly match ranking for a share of the reward pool.</li>
-      </ol>
-      <p class="fineprint">Mech Destiny is a hackathon entry (Pi Next 2026). It is not affiliated with Pi Network, and the name is a working title. <a href="/privacy.html">Privacy policy (draft)</a></p>
-    </section>
+    </div>
   </main>
 
-  <footer>
-    <p>Mech Destiny — Day-1 scaffold. Pi Next Hackathon 2026, submission deadline Jan 5, 2027 11:59 PM PST.</p>
-  </footer>
 
+
+  <!-- Bottom tab bar: one view at a time (mobile game navigation).
+       Hash-routed by app.js (#home #parts #arena #forge #shop). -->
+  <nav class="tabbar" aria-label="Game sections">
+    <button class="tab active" type="button" data-tab="home" aria-label="Home">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg>
+      <span class="tab-label">Home</span><span class="tab-dot" id="badge-home" hidden></span>
+    </button>
+    <button class="tab" type="button" data-tab="parts" aria-label="Parts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg>
+      <span class="tab-label">Parts</span>
+    </button>
+    <button class="tab tab-arena" type="button" data-tab="arena" aria-label="Arena">
+      <span class="tab-arena-ring">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l11 11M4 4v5M4 4h5M20 4L9 15M20 4v5M20 4h-5M6.5 17.5 4 20M17.5 17.5 20 20"/></svg>
+      </span>
+      <span class="tab-label">Arena</span><span class="tab-dot" id="badge-arena" hidden></span>
+    </button>
+    <button class="tab" type="button" data-tab="forge" aria-label="Forge">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c1 3-2.5 4.5-2.5 7a2.5 2.5 0 0 0 5 0c0-1-.5-1.8-1-2.5 2 1.2 3.5 3.2 3.5 5.5a5 5 0 0 1-10 0C7 8.5 11 6.5 12 3z"/><path d="M5 21h14"/></svg>
+      <span class="tab-label">Forge</span>
+    </button>
+    <button class="tab" type="button" data-tab="shop" aria-label="Shop">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-1.2 11a2 2 0 0 1-2 1.8H7.2a2 2 0 0 1-2-1.8L4 8z"/><path d="M8.5 10V6.5a3.5 3.5 0 0 1 7 0V10"/></svg>
+      <span class="tab-label">Shop</span>
+    </button>
+  </nav>
+
+  <!-- Part reveal overlay (check-in / merge / forge / draws). Presentation
+       only: the server has already granted the part before this shows. -->
+  <div id="revealOverlay" class="reveal-overlay" hidden role="dialog" aria-modal="true" aria-label="Part reveal">
+    <img class="reveal-bg" data-asset="forge-closeup" alt="">
+    <div class="reveal-shade"></div>
+    <div class="reveal-rays" id="revealRays"></div>
+    <div class="reveal-content">
+      <div class="reveal-title" id="revealTitle">NEW PART</div>
+      <div class="reveal-parts" id="revealParts"></div>
+      <p class="reveal-sub" id="revealSub"></p>
+      <button id="revealCloseBtn" class="btn primary big" type="button">Collect</button>
+    </div>
+  </div>
+
+  <script src="/assets.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

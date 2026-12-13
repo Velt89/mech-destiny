@@ -582,13 +582,16 @@ function getPool() { return { totalPi: pool.totalPi, paidOutPi: pool.paidOutPi, 
  * the pool: 1st 5%, 2nd 3%, 3rd 2%. The pool never empties.
  */
 function weeklyPayout() {
-  const ranking = matchRanking(20);
+  // Once per week: a second call in the same week must not pay again.
+  if (pool.lastWeeklyPayout && pool.lastWeeklyPayout.week === weekKey()) {
+    return { ...pool.lastWeeklyPayout, alreadyPaid: true };
+  }
+  const ranking = rankedUsers(20);
   const payoutPool = pool.totalPi * 0.10;
-  const winners = ranking.slice(0, 3).map((r, i) => {
+  const winners = ranking.slice(0, 3).map((u, i) => {
     const share = payoutPool * (WEEKLY_PAYOUT_SHARE[i] / 0.10);
-    const winner = getUser(r.uid);
-    winner.piBalance += share;
-    return { rank: i + 1, uid: r.uid, username: r.username, weeklyWins: r.weeklyWins, sharePi: share };
+    u.piBalance += share;
+    return { rank: i + 1, username: u.username, weeklyWins: u.weeklyWins, sharePi: share };
   });
   const paid = winners.reduce((s, w) => s + w.sharePi, 0);
   pool.paidOutPi += paid;
@@ -597,15 +600,25 @@ function weeklyPayout() {
   return pool.lastWeeklyPayout;
 }
 
-function matchRanking(limit = 20) {
+// Internal ranking: non-guest user records, best first. weeklyPayout pays
+// from this; the public matchRanking is a uid-free projection of it.
+function rankedUsers(limit = 20) {
   [...users.values()].forEach(resetWeeklyIfNeeded);
   return [...users.values()]
+    .filter((u) => !u.uid.startsWith('guest-'))
     .sort((a, b) => b.weeklyWins - a.weeklyWins || machinePower(b) - machinePower(a))
-    .slice(0, Math.max(1, Math.min(100, limit)))
-    .map((u, i) => ({
-      rank: i + 1, uid: u.uid, username: u.username, weeklyWins: u.weeklyWins,
-      wins: u.wins, losses: u.losses, winStreak: u.winStreak, machinePower: machinePower(u), points: u.points,
-    }));
+    .slice(0, Math.max(1, Math.min(100, limit)));
+}
+
+function matchRanking(limit = 20) {
+  // Guests never rank: the page promises guest progress does not count for
+  // leaderboard prizes, and the weekly payout pays this ranking's top 3.
+  // Uids are never exposed publicly — a uid is an account key, not a display
+  // field (printing them let strangers act as those users before the auth gate).
+  return rankedUsers(limit).map((u, i) => ({
+    rank: i + 1, username: u.username, weeklyWins: u.weeklyWins,
+    wins: u.wins, losses: u.losses, winStreak: u.winStreak, machinePower: machinePower(u), points: u.points,
+  }));
 }
 function leaderboard(limit = 20) {
   return { matchRanking: matchRanking(limit), pool: getPool(), utcDay: utcDay() };

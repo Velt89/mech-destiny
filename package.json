@@ -7,7 +7,7 @@
   "name": "mech-destiny",
   "private": true,
   "scripts": {
-    "check": "node --check server.js && node --check api/_lib/store.js && node --check api/_lib/kv.js && node --check api/_lib/pi.js && node --check api/_lib/a2u.js && node --check api/_lib/http.js && node --check api/status.js && node --check api/me.js && node --check api/checkin.js && node --check api/inventory.js && node --check api/merge.js && node --check api/battle.js && node --check api/forge.js && node --check api/equip.js && node --check api/draw.js && node --check api/leaderboard.js && node --check api/pool.js && node --check api/shop.js && node --check api/payment-approve.js && node --check api/payment-complete.js && node --check api/payout.js && node --check api/payouts.js && node --check api/admin-recipients.js && node --check public/app.js && echo ALL SYNTAX OK",
+    "check": "node --check server.js && node --check api/_lib/store.js && node --check api/_lib/kv.js && node --check api/_lib/pi.js && node --check api/_lib/a2u.js && node --check api/_lib/http.js && node --check api/status.js && node --check api/me.js && node --check api/checkin.js && node --check api/inventory.js && node --check api/merge.js && node --check api/battle.js && node --check api/forge.js && node --check api/equip.js && node --check api/draw.js && node --check api/leaderboard.js && node --check api/pool.js && node --check api/shop.js && node --check api/payment-approve.js && node --check api/payment-complete.js && node --check api/payout.js && node --check api/payouts.js && node --check api/admin-recipients.js && node --check public/assets.js && node --check public/app.js && echo ALL SYNTAX OK",
     "dev": "node server.js",
     "start": "node server.js"
   },

@@ -55,6 +55,10 @@ const state = {
   profile: null, // last /api/checkin user record
   parts: [], // last /api/inventory parts
   selected: new Set(), // part ids ticked for merging
+  selectedDraw: 'forge', // draw pack chosen in Forge (Buy is a separate tap)
+  partsSort: 'power', // inventory sort stat: power | speed | armor | total
+  collapsedGroups: null, // Set of collapsed rarity groups (null = not initialised)
+  currentTab: 'home',
 };
 
 function msg(el, text, isErr) {
@@ -146,14 +150,202 @@ const sfx = (() => {
 
   const vary = (base) => base * (0.92 + Math.random() * 0.16); // hits never sound identical
 
+  // ---------- background music (synthesized loop, no audio files) ----------
+  // "Cosmic forge" loop: D minor, 72 BPM, 4-bar progression Dm–B♭–F–A.
+  // Layers: detuned saw pad through a lowpass, pulsing sine/triangle bass,
+  // sparse minor-key arpeggio with feedback delay, quiet metallic ticks.
+  // Scheduled a bar at a time with a lookahead timer; every oscillator is
+  // stopped and disconnected, persistent nodes are created once. Arena tab
+  // raises arp/tick/bass layer gains (intensity), nothing else changes.
+  const bgm = (() => {
+    const TEMPO = 72;
+    const BEAT = 60 / TEMPO;
+    const BAR = BEAT * 4;
+    // [rootMidi, [chordToneMidis]] per bar
+    const CHORDS = [
+      [38, [50, 53, 57]], // Dm
+      [34, [46, 50, 53]], // Bb
+      [41, [53, 57, 60]], // F
+      [33, [45, 49, 52]], // A (tension back to Dm)
+    ];
+    const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
+    let nodes = null; // persistent graph, built once
+    let playing = false;
+    let pausedHidden = false;
+    let timer = null;
+    let nextBarTime = 0;
+    let barIndex = 0;
+    let scheduledBars = 0;
+    let intensity = 'normal';
+
+    function build(ac) {
+      if (nodes) return nodes;
+      const out = ac.createGain(); out.gain.value = 0; out.connect(master);
+      const padFilter = ac.createBiquadFilter();
+      padFilter.type = 'lowpass'; padFilter.frequency.value = 850; padFilter.Q.value = 0.6;
+      const padGain = ac.createGain(); padGain.gain.value = 1;
+      padFilter.connect(padGain); padGain.connect(out);
+      const bassGain = ac.createGain(); bassGain.gain.value = 1; bassGain.connect(out);
+      const arpGain = ac.createGain(); arpGain.gain.value = 1;
+      const delay = ac.createDelay(1); delay.delayTime.value = BEAT * 0.75;
+      const feedback = ac.createGain(); feedback.gain.value = 0.32;
+      const delayFilter = ac.createBiquadFilter();
+      delayFilter.type = 'lowpass'; delayFilter.frequency.value = 2400;
+      arpGain.connect(out);
+      arpGain.connect(delay); delay.connect(delayFilter); delayFilter.connect(feedback);
+      feedback.connect(delay); delayFilter.connect(out);
+      const tickGain = ac.createGain(); tickGain.gain.value = 1; tickGain.connect(out);
+      const tickFilter = ac.createBiquadFilter();
+      tickFilter.type = 'bandpass'; tickFilter.frequency.value = 5200; tickFilter.Q.value = 2.4;
+      tickFilter.connect(tickGain);
+      const noiseBuffer = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.08), ac.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      nodes = { out, padFilter, padGain, bassGain, arpGain, tickGain, tickFilter, noiseBuffer };
+      return nodes;
+    }
+
+    function note(ac, freq, t, dur, type, gain, dest, detune = 0) {
+      const osc = ac.createOscillator();
+      const g = ac.createGain();
+      osc.type = type; osc.frequency.value = freq; osc.detune.value = detune;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.09, dur * 0.3));
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g); g.connect(dest);
+      osc.onended = () => { osc.disconnect(); g.disconnect(); };
+      osc.start(t); osc.stop(t + dur + 0.05);
+    }
+
+    function tick(ac, t, gain) {
+      const src = ac.createBufferSource();
+      src.buffer = nodes.noiseBuffer;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+      src.connect(g); g.connect(nodes.tickFilter);
+      src.onended = () => { src.disconnect(); g.disconnect(); };
+      src.start(t); src.stop(t + 0.08);
+    }
+
+    function scheduleBar(ac, t, idx) {
+      const [root, tones] = CHORDS[idx % CHORDS.length];
+      // Pad: chord tones, two detuned saws each, slow swell across the bar.
+      tones.forEach((m) => {
+        [-7, 7].forEach((det) => {
+          const osc = ac.createOscillator();
+          const g = ac.createGain();
+          osc.type = 'sawtooth'; osc.frequency.value = midi(m); osc.detune.value = det;
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.028, t + BAR * 0.32);
+          g.gain.setValueAtTime(0.028, t + BAR * 0.72);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + BAR + 0.15);
+          osc.connect(g); g.connect(nodes.padFilter);
+          osc.onended = () => { osc.disconnect(); g.disconnect(); };
+          osc.start(t); osc.stop(t + BAR + 0.2);
+        });
+      });
+      // Bass pulse: root, with an octave lift late in the bar.
+      const bassSteps = intensity === 'arena' ? [0, 1, 2, 2.5, 3.5] : [0, 2, 3.5];
+      bassSteps.forEach((step, i) => {
+        const m = root + (i === bassSteps.length - 1 ? 12 : 0);
+        note(ac, midi(m), t + step * BEAT, BEAT * 0.92, 'triangle', 0.17, nodes.bassGain);
+        note(ac, midi(m - 12), t + step * BEAT, BEAT * 0.92, 'sine', 0.1, nodes.bassGain);
+      });
+      // Arpeggio: chord tones + octave, sparse normally, denser in Arena.
+      const arpPattern = [0, 1, 2, 1, 0, 2, 1, 2];
+      const arpOn = intensity === 'arena'
+        ? [1, 1, 1, 1, 1, 1, 1, 1]
+        : [1, 0, 1, 1, 0, 1, 0, 1];
+      arpPattern.forEach((toneIdx, step) => {
+        if (!arpOn[step]) return;
+        const m = tones[toneIdx] + 12 + (step === 6 ? 12 : 0);
+        note(ac, midi(m), t + step * BEAT * 0.5, BEAT * 0.55, 'triangle', 0.045, nodes.arpGain);
+      });
+      // Metallic ticks on offbeats (forge hammer, far away).
+      [1, 3, 5, 7].forEach((step) => tick(ac, t + step * BEAT * 0.5, 0.014));
+      if (intensity === 'arena') [0, 2, 4, 6].forEach((step) => tick(ac, t + step * BEAT * 0.5, 0.007));
+      scheduledBars += 1;
+    }
+
+    function schedule() {
+      const ac = ensure(); if (!ac || !playing) return;
+      while (nextBarTime < ac.currentTime + 0.7) {
+        scheduleBar(ac, nextBarTime, barIndex);
+        barIndex += 1;
+        nextBarTime += BAR;
+      }
+    }
+
+    function rampOut(ac, value, seconds = 0.6) {
+      const t = ac.currentTime;
+      nodes.out.gain.cancelScheduledValues(t);
+      nodes.out.gain.setValueAtTime(nodes.out.gain.value, t);
+      nodes.out.gain.linearRampToValueAtTime(value, t + seconds);
+    }
+
+    return {
+      start() {
+        if (muted || document.hidden || playing) return;
+        const ac = ensure(); if (!ac) return;
+        build(ac);
+        playing = true;
+        pausedHidden = false;
+        nextBarTime = ac.currentTime + 0.08;
+        rampOut(ac, 1, 1.2);
+        schedule();
+        timer = setInterval(schedule, 200);
+      },
+      stop() {
+        if (timer) clearInterval(timer);
+        timer = null;
+        playing = false;
+        if (ctx && nodes) rampOut(ctx, 0, 0.35);
+      },
+      onVisibility(hidden) {
+        if (hidden) {
+          if (playing) { pausedHidden = true; this.stop(); }
+        } else if (pausedHidden && !muted) {
+          this.start();
+        }
+      },
+      setIntensity(name) {
+        intensity = name === 'arena' ? 'arena' : 'normal';
+        if (!ctx || !nodes) return;
+        const t = ctx.currentTime;
+        const ramp = (param, value) => {
+          param.cancelScheduledValues(t);
+          param.setValueAtTime(param.value, t);
+          param.linearRampToValueAtTime(value, t + 0.8);
+        };
+        ramp(nodes.arpGain.gain, intensity === 'arena' ? 1.8 : 1);
+        ramp(nodes.tickGain.gain, intensity === 'arena' ? 2.4 : 1);
+        ramp(nodes.bassGain.gain, intensity === 'arena' ? 1.3 : 1);
+      },
+      state() {
+        return {
+          playing, pausedHidden, muted, intensity,
+          ctxState: ctx ? ctx.state : 'none',
+          tempo: TEMPO, key: 'D minor', progression: 'Dm-Bb-F-A',
+          scheduledBars, barIndex,
+        };
+      },
+    };
+  })();
+
   return {
     get muted() { return muted; },
     toggleMute() {
       muted = !muted;
       try { localStorage.setItem('md-muted', muted ? '1' : '0'); } catch (e) { /* ignore */ }
-      if (!muted) this.tap();
+      if (muted) bgm.stop();
+      else { this.tap(); bgm.start(); }
       return muted;
     },
+    bgmStart() { bgm.start(); },
+    bgmVisibility(hidden) { bgm.onVisibility(hidden); },
+    bgmIntensity(name) { bgm.setIntensity(name); },
+    bgmState() { return bgm.state(); },
     tap() { tone(vary(660), { dur: 0.06, type: 'square', gain: 0.07, slideTo: 520 }); },
     checkin() { tone(880, { dur: 0.16, gain: 0.22 }); tone(1318, { dur: 0.24, gain: 0.22, delay: 0.11 }); },
     merge() {
@@ -200,6 +392,43 @@ function rarityClass(rarity) {
 function heroArtSrc() {
   return asset(state.profile && state.profile.equippedEthereal > 0 ? 'hero-ethereal' : 'hero');
 }
+/**
+ * Paint the equipped-Ethereal form everywhere it shows (Home hero + Arena
+ * own-mech), tiered by equipped count: x1 crystal glow, x2 stronger aura,
+ * x3 max aura. Called from renderProfile (every server user record) and
+ * renderBattlePreview, so equip/unequip/draw/forge/merge update it at once.
+ */
+function applyHeroForm() {
+  const count = state.profile ? Math.min(3, state.profile.equippedEthereal || 0) : 0;
+  const src = asset(count > 0 ? 'hero-ethereal' : 'hero');
+  const heroImg = $('heroImg');
+  if (heroImg && heroImg.src !== src) heroImg.src = src;
+  const battleImg = $('battleHeroImg');
+  if (battleImg && battleImg.src !== src) battleImg.src = src;
+  const card = $('heroCard');
+  if (card) {
+    card.classList.toggle('ethereal-form', count > 0);
+    [1, 2, 3].forEach((n) => card.classList.toggle(`ethereal-tier-${n}`, count === n));
+    card.dataset.etherealCount = String(count);
+  }
+  const stage = $('battleStage');
+  if (stage) {
+    stage.classList.toggle('ethereal-form', count > 0);
+    [1, 2, 3].forEach((n) => stage.classList.toggle(`ethereal-tier-${n}`, count === n));
+  }
+  const form = $('heroForm');
+  if (form) {
+    form.textContent = count > 0 ? `✦ ETHEREAL FORM ×${count}` : 'BASE FORM';
+    form.classList.toggle('ethereal', count > 0);
+  }
+  const battleForm = $('battleForm');
+  if (battleForm) {
+    battleForm.hidden = count === 0;
+    battleForm.textContent = `✦ ETHEREAL FORM ×${count}`;
+    battleForm.classList.toggle('ethereal', count > 0);
+  }
+  return count;
+}
 /** Deterministic rival art from the rival's server name (same rival = same mech). */
 function rivalArtFor(rivalName) {
   let h = 0;
@@ -225,6 +454,11 @@ function partCardHTML(p, { selectable = false, equipButton = false } = {}) {
       ? `<button type="button" class="equip-btn${p.equipped ? ' equipped' : ''}" data-equip-id="${escapeHtml(p.id)}" data-equip="${p.equipped ? '0' : '1'}">${p.equipped ? 'Equipped as core ✓' : 'Equip as core'}</button>`
       : ''}`;
   if (selectable) {
+    // Merge caps at Legendary: Legendary/Ethereal cards are not selectable.
+    const mergeLocked = p.rarity === 'Legendary' || p.rarity === 'Ethereal';
+    if (mergeLocked) {
+      return `<label class="part-card ${rarityClass(p.rarity)} merge-locked" data-merge-locked="${escapeHtml(p.rarity)}" title="Merge caps at Legendary — Ethereal is forged, not merged"><span class="part-check locked" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></span>${inner}</label>`;
+    }
     const checked = state.selected.has(p.id) ? 'checked' : '';
     const selected = state.selected.has(p.id) ? ' selected' : '';
     return `<label class="part-card ${rarityClass(p.rarity)}${selected}"><input type="checkbox" data-part-id="${escapeHtml(p.id)}" ${checked}><span class="part-check">✓</span>${inner}</label>`;
@@ -289,7 +523,8 @@ async function initPi() {
   const status = await api('/api/status').catch(() => ({ sandbox: true }));
   state.sandbox = status.sandbox !== false;
   state.serverKeyConfigured = !!status.serverKeyConfigured;
-  $('envBadge').textContent = state.sandbox ? 'SANDBOX — no real Pi' : 'LIVE — real Pi';
+  $('envBadge').textContent = state.sandbox ? 'SANDBOX' : 'LIVE';
+  $('envBadge').title = state.sandbox ? 'Sandbox — no real Pi' : 'Live — real Pi';
 
   const sdkLoaded = await loadPiSdk();
   if (sdkLoaded && window.Pi) {
@@ -376,9 +611,7 @@ function afterSignedIn() {
   $('battleFindBtn').disabled = false;
   $('forgeBtn').disabled = false;
   $('listBtn').disabled = false;
-  $('drawStandardBtn').disabled = !state.piReady;
-  $('drawForgeBtn').disabled = !state.piReady;
-  $('drawPackBtn').disabled = !state.piReady;
+  updateDrawBuy();
   $('profileBox').hidden = false;
   refreshAll();
 }
@@ -413,13 +646,7 @@ function renderProfile(user) {
   $('hudPoints').textContent = user.points;
   $('hudFragments').textContent = user.fragments;
   $('heroPower').textContent = user.machinePower;
-  const ethereal = user.equippedEthereal > 0;
-  const heroImg = $('heroImg');
-  const wantSrc = asset(ethereal ? 'hero-ethereal' : 'hero');
-  if (heroImg.src !== wantSrc) heroImg.src = wantSrc;
-  const form = $('heroForm');
-  form.textContent = ethereal ? `✦ ETHEREAL FORM ×${user.equippedEthereal}` : 'BASE FORM';
-  form.classList.toggle('ethereal', ethereal);
+  applyHeroForm();
   $('streakFill').style.width = `${Math.min(100, (user.streak / 14) * 100)}%`;
   const milestones = [[3, 'Rare'], [7, 'Epic'], [14, 'Legendary']];
   const next = milestones.find(([day]) => user.streak < day);
@@ -501,36 +728,102 @@ async function refreshPool() {
 }
 
 // ---------- inventory / merge / equip ----------
+const PART_SORTS = {
+  power: (p) => p.power,
+  speed: (p) => p.speed,
+  armor: (p) => p.armor,
+  total: (p) => p.power + p.speed + p.armor,
+};
+/** Grouped inventory: rarity sections (Ethereal first), sorted within each
+ *  group by the chosen stat, collapsible, compact 2-col cards. Selection
+ *  and equip survive re-renders because they live in state / server. */
+function renderInventoryList() {
+  const list = $('inventoryList');
+  const parts = state.parts || [];
+  $('partsCount').textContent = parts.length ? `${parts.length} part${parts.length === 1 ? '' : 's'}` : '';
+  if (!parts.length) {
+    list.innerHTML = '<p>No parts yet — check in to get your first part.</p>';
+    updateMergeBtn();
+    return;
+  }
+  if (!state.collapsedGroups) {
+    // First render: fold the bulky low rarities so 50 parts stay scannable.
+    state.collapsedGroups = new Set();
+    ['Common', 'Rare'].forEach((r) => {
+      if (parts.filter((p) => p.rarity === r).length > 8) state.collapsedGroups.add(r);
+    });
+  }
+  const key = PART_SORTS[state.partsSort] || PART_SORTS.power;
+  const groups = [...RARITY_ORDER].reverse()
+    .map((rarity) => ({
+      rarity,
+      parts: parts.filter((p) => p.rarity === rarity)
+        .sort((a, b) => key(b) - key(a) || b.power - a.power || b.speed - a.speed),
+    }))
+    .filter((g) => g.parts.length);
+  list.innerHTML = groups.map((g) => {
+    const collapsed = state.collapsedGroups.has(g.rarity);
+    const best = g.parts[0];
+    return `<section class="part-group ${rarityClass(g.rarity)}${collapsed ? ' collapsed' : ''}" data-rarity="${g.rarity}">
+      <button type="button" class="part-group-head" data-group-toggle="${g.rarity}" aria-expanded="${!collapsed}">
+        <span class="pg-name">${g.rarity}</span>
+        <span class="pg-count">×${g.parts.length}</span>
+        <span class="pg-best">best ⚔ ${best.power} · 💨 ${best.speed} · 🛡 ${best.armor}</span>
+        <span class="pg-chevron" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
+      </button>
+      <div class="part-grid" ${collapsed ? 'hidden' : ''}>
+        ${g.parts.map((p) => partCardHTML(p, { selectable: true, equipButton: true })).join('')}
+      </div>
+    </section>`;
+  }).join('');
+  list.querySelectorAll('[data-group-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const r = btn.dataset.groupToggle;
+      if (state.collapsedGroups.has(r)) state.collapsedGroups.delete(r);
+      else state.collapsedGroups.add(r);
+      sfx.tap();
+      renderInventoryList();
+    });
+  });
+  list.querySelectorAll('input[type=checkbox]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      if (cb.checked) state.selected.add(cb.dataset.partId); else state.selected.delete(cb.dataset.partId);
+      cb.closest('.part-card').classList.toggle('selected', cb.checked);
+      sfx.tap();
+      updateMergeBtn();
+    });
+  });
+  list.querySelectorAll('.equip-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleEquip(btn.dataset.equipId, btn.dataset.equip === '1');
+    });
+  });
+  list.querySelectorAll('.merge-locked').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.equip-btn')) return;
+      msg($('mergeMsg'), card.dataset.mergeLocked === 'Legendary'
+        ? 'Legendary is the merge cap — forge it with 5 Blueprint Fragments to make an Ethereal.'
+        : 'Ethereal cannot merge — equip it as a core instead.', true);
+      sfx.error();
+    });
+  });
+  updateMergeBtn();
+}
+
 async function refreshInventory() {
   if (!state.user) return;
   try {
     const r = await api(`/api/inventory?uid=${encodeURIComponent(state.user.uid)}`);
     state.parts = r.parts;
+    // Drop selections that no longer exist or can no longer merge.
+    const mergeable = new Set(r.parts
+      .filter((p) => p.rarity !== 'Legendary' && p.rarity !== 'Ethereal')
+      .map((p) => p.id));
+    state.selected = new Set([...state.selected].filter((id) => mergeable.has(id)));
     renderProfile(r.user);
-    const list = $('inventoryList');
-    if (!r.parts.length) {
-      list.innerHTML = '<p>No parts yet — check in to get your first part.</p>';
-    } else {
-      // Strongest first so the squad reads at a glance (display order only).
-      const sorted = [...r.parts].sort((a, b) =>
-        RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity) || b.power - a.power);
-      list.innerHTML = sorted.map((p) => partCardHTML(p, { selectable: true, equipButton: true })).join('');
-      list.querySelectorAll('input[type=checkbox]').forEach((cb) => {
-        cb.addEventListener('change', () => {
-          if (cb.checked) state.selected.add(cb.dataset.partId); else state.selected.delete(cb.dataset.partId);
-          cb.closest('.part-card').classList.toggle('selected', cb.checked);
-          sfx.tap();
-          updateMergeBtn();
-        });
-      });
-      list.querySelectorAll('.equip-btn').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleEquip(btn.dataset.equipId, btn.dataset.equip === '1');
-        });
-      });
-    }
+    renderInventoryList();
     // Forge select: Legendary parts only.
     const legs = r.parts.filter((p) => p.rarity === 'Legendary');
     $('forgeSelect').innerHTML = legs.length
@@ -615,7 +908,7 @@ function renderBattlePreview(r, { animateIn = true } = {}) {
   const art = rivalArtFor(r.rival.name);
   const heroImg = $('battleHeroImg');
   const rivalImg = $('battleRivalImg');
-  heroImg.src = heroArtSrc();
+  applyHeroForm(); // own-mech art + Ethereal badge/aura match equipped cores
   rivalImg.src = asset(art.img);
   heroImg.classList.remove('defeated', 'stagger-me', 'lunge-me');
   rivalImg.classList.remove('defeated', 'stagger-foe', 'lunge-foe');
@@ -835,6 +1128,35 @@ async function forge() {
 }
 
 // ---------- draws ----------
+// Two-step buy: tapping a pack only SELECTS it (highlight + summary);
+// the explicit Buy button is the only thing that starts a Pi payment.
+const DRAW_INFO = {
+  standard: { label: 'Standard Draw', odds: 'Rare 70% · Epic 22% · Legendary 7% · Ethereal 1%' },
+  forge: { label: 'Ethereal Forge', odds: 'Rare 55% · Epic 30% · Legendary 12% · Ethereal 3%' },
+  pack10: { label: '10-pack', odds: '10 draws at Forge rates · ≥1 Legendary guaranteed' },
+};
+function selectDraw(drawType) {
+  if (!DRAW_INFO[drawType]) return;
+  state.selectedDraw = drawType;
+  updateDrawBuy();
+}
+function updateDrawBuy() {
+  const type = state.selectedDraw;
+  const info = DRAW_INFO[type];
+  document.querySelectorAll('.draw-btn[data-draw-type]').forEach((btn) => {
+    const on = btn.dataset.drawType === type;
+    btn.classList.toggle('selected', on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  const sel = $('drawSelection');
+  if (sel) sel.textContent = `Selected: ${info.label} — ${DRAW_PRICES[type]} π · ${info.odds}. Minimum drop: Rare.`;
+  const buy = $('drawBuyBtn');
+  if (buy) {
+    buy.textContent = `Buy ${info.label} — ${DRAW_PRICES[type]} π`;
+    buy.disabled = !(state.piReady && state.user && !state.user.guest);
+  }
+}
+
 async function refreshDraw() {
   if (!state.user) return;
   try {
@@ -1027,7 +1349,7 @@ async function createPiPayment(paymentData, { onComplete }) {
 // ---------- wire up ----------
 const OWN_SOUND_BUTTONS = new Set([
   'checkinBtn', 'mergeBtn', 'battleFindBtn', 'battleFightBtn', 'battleRerollBtn',
-  'battleSurrenderBtn', 'forgeBtn', 'drawStandardBtn', 'drawForgeBtn', 'drawPackBtn', 'muteBtn',
+  'battleSurrenderBtn', 'forgeBtn', 'drawBuyBtn', 'muteBtn',
 ]);
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -1040,9 +1362,17 @@ document.addEventListener('DOMContentLoaded', () => {
   $('battleRerollBtn').addEventListener('click', rerollOpponent);
   $('battleSurrenderBtn').addEventListener('click', surrenderMatch);
   $('forgeBtn').addEventListener('click', forge);
-  $('drawStandardBtn').addEventListener('click', () => buyDraw('standard'));
-  $('drawForgeBtn').addEventListener('click', () => buyDraw('forge'));
-  $('drawPackBtn').addEventListener('click', () => buyDraw('pack10'));
+  // Draw packs: tap = select only. Buy is the only payment trigger.
+  document.querySelectorAll('.draw-btn[data-draw-type]').forEach((btn) => {
+    btn.addEventListener('click', () => { selectDraw(btn.dataset.drawType); sfx.tap(); });
+  });
+  $('drawBuyBtn').addEventListener('click', () => buyDraw(state.selectedDraw));
+  updateDrawBuy();
+  $('partsSort').addEventListener('change', (e) => {
+    state.partsSort = e.target.value;
+    sfx.tap();
+    renderInventoryList();
+  });
   $('listBtn').addEventListener('click', createListing);
   $('refreshLbBtn').addEventListener('click', () => { refreshLeaderboard(); refreshPool(); });
   // Equip toggle: clicking an Ethereal's checkbox label twice is confusing, so
@@ -1063,9 +1393,15 @@ document.addEventListener('DOMContentLoaded', () => {
   muteBtn.addEventListener('click', () => { sfx.toggleMute(); paintMute(); });
   document.addEventListener('click', (e) => {
     const btn = e.target.closest('button');
-    if (!btn || btn.disabled || btn.classList.contains('tab') || OWN_SOUND_BUTTONS.has(btn.id)) return;
+    if (!btn || btn.disabled || btn.classList.contains('tab') || btn.classList.contains('draw-btn') || btn.classList.contains('part-group-head') || OWN_SOUND_BUTTONS.has(btn.id)) return;
     sfx.tap();
   });
+  // Background music: starts on the first user gesture only (autoplay
+  // policy), pauses when the page is hidden, obeys the mute toggle.
+  const unlockBgm = () => sfx.bgmStart();
+  document.addEventListener('pointerdown', unlockBgm);
+  document.addEventListener('keydown', unlockBgm);
+  document.addEventListener('visibilitychange', () => sfx.bgmVisibility(document.hidden));
   // Reveal overlay: Collect button or backdrop tap closes it.
   $('revealCloseBtn').addEventListener('click', hideReveal);
   $('revealOverlay').addEventListener('click', (e) => {
@@ -1082,6 +1418,8 @@ document.addEventListener('DOMContentLoaded', () => {
 const TABS = ['home', 'parts', 'arena', 'forge', 'shop'];
 function switchTab(name, { scroll = true } = {}) {
   if (!TABS.includes(name)) name = 'home';
+  state.currentTab = name;
+  sfx.bgmIntensity(name === 'arena' ? 'arena' : 'normal');
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === name));
   document.querySelectorAll('.tab').forEach((t) => {
     const on = t.dataset.tab === name;
@@ -1109,4 +1447,4 @@ function updateTabBadges(user) {
 
 // Presentation-only UI surface (used by local visual verification; it cannot
 // mutate game state — every function here only paints what the server sent).
-window.MechDestinyUI = { showReveal, hideReveal, playBattleAnimation, rivalArtFor, sfx, switchTab };
+window.MechDestinyUI = { showReveal, hideReveal, playBattleAnimation, rivalArtFor, sfx, switchTab, selectDraw, renderInventoryList, applyHeroForm };

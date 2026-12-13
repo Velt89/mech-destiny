@@ -30,6 +30,7 @@
     <section class="hero" id="heroCard" aria-label="Your mech">
       <img class="hero-bg" data-asset="forge-bg" alt="">
       <div class="hero-shade"></div>
+      <div class="hero-aura" id="heroAura" aria-hidden="true"></div>
       <img id="heroImg" class="hero-mech" data-asset="hero" alt="Your mech">
       <div class="hero-form" id="heroForm">BASE FORM</div>
       <div class="hero-power">
@@ -94,7 +95,7 @@
       <ol class="howto">
         <li>Open this app in <strong>Pi Browser</strong> and sign in with Pi.</li>
         <li>Check in once a day — day 1 gives you a Base Machine and a part; day 3, 7 and 14 give guaranteed Rare, Epic and Legendary parts.</li>
-        <li>Merge identical parts to climb rarities. Battle once a day — first you see the enemy's power, then you fight, reroll once, or surrender (−25 pts, keep your parts) after the reroll. The loser loses a part.</li>
+        <li>Merge identical parts to climb rarities (merge caps at Legendary — Ethereal is forged, never merged). Battle once a day — first you see the enemy's power, then you fight, reroll once, or surrender (−25 pts, keep your parts) after the reroll. The loser loses a part.</li>
         <li>Forge Ethereals from 5 Blueprint Fragments + a Legendary, or try a pay draw (minimum Rare, Ethereal Fate pity applies).</li>
         <li>Sell duplicates and trade in the shop. Climb the weekly match ranking for a share of the reward pool.</li>
       </ol>
@@ -109,9 +110,19 @@
     <div class="view" id="view-parts" data-view="parts">
     <section class="card" id="inventoryCard">
       <h2>⚙️ Your machine &amp; parts</h2>
-      <p>Every part has randomly rolled Power / Speed / Armor. Tap two identical parts (same type and rarity), then merge them one rarity up. Inventory cap: <strong>50 parts</strong>. Ethereal parts can be equipped as cores (max 3).</p>
+      <p>Every part has randomly rolled Power / Speed / Armor. Tap two identical parts (same type and rarity), then merge them one rarity up — <strong>merge caps at Legendary</strong>; Ethereal is forged with Blueprint Fragments, never merged. Inventory cap: <strong>50 parts</strong>. Ethereal parts can be equipped as cores (max 3).</p>
+      <div class="parts-controls">
+        <label class="parts-sort-label" for="partsSort">Sort by</label>
+        <select id="partsSort" aria-label="Sort parts by stat">
+          <option value="power" selected>⚔ Power</option>
+          <option value="speed">💨 Speed</option>
+          <option value="armor">🛡 Armor</option>
+          <option value="total">✦ Total stats</option>
+        </select>
+        <span id="partsCount" class="fineprint"></span>
+      </div>
       <div id="inventoryList"><p>Sign in or try as guest to see your parts.</p></div>
-      <div class="row">
+      <div class="row merge-bar">
         <button id="mergeBtn" class="btn primary" disabled>Merge selected (2)</button>
         <span id="selectedCount" class="fineprint"></span>
       </div>
@@ -132,6 +143,7 @@
           <img class="stage-bg" data-asset="forge-bg" alt="">
           <div class="stage-shade"></div>
           <div class="stage-title">ARENA<span>Daily battle · winner takes a part</span></div>
+          <div class="hero-form battle-form" id="battleForm" hidden>✦ ETHEREAL FORM</div>
           <div class="fighters">
             <img id="battleHeroImg" class="fighter me" data-asset="hero" alt="Your mech">
             <img id="battleRivalImg" class="fighter foe" data-asset="rival-rust9" alt="Rival mech">
@@ -185,32 +197,37 @@
 
     <section class="card" id="drawCard">
       <h2>✨ Pay draws — Ethereal Fate</h2>
-      <p>Paid draws never drop Commons — minimum is <strong>Rare</strong>. 10% of every draw goes to the weekly reward pool.</p>
+      <p>Pick a pack, then tap <strong>Buy</strong> — selecting a pack never starts a payment. Paid draws never drop Commons — minimum is <strong>Rare</strong>. 10% of every draw goes to the weekly reward pool.</p>
       <div class="fate-meter" aria-hidden="true">
         <div class="fate-fill" id="fateFill"></div>
         <span class="fate-mark legendary" style="left:35.5%" title="11th draw: guaranteed Legendary+">◆</span>
         <span class="fate-mark ethereal" style="left:100%" title="31st draw: guaranteed Ethereal">◆</span>
       </div>
       <p id="fateText" class="msg">Ethereal Fate: sign in to see your pity counter.</p>
-      <div class="draw-grid">
-        <button id="drawStandardBtn" class="draw-btn" disabled>
+      <div class="draw-grid" role="radiogroup" aria-label="Choose a draw pack">
+        <button id="drawStandardBtn" type="button" class="draw-btn" data-draw-type="standard" role="radio" aria-checked="false">
+          <span class="draw-check" aria-hidden="true">✓</span>
           <span class="draw-name">Standard Draw</span>
           <span class="draw-price">0.5 π</span>
           <span class="draw-odds">Rare 70 · Epic 22<br>Legendary 7 · Ethereal 1%</span>
         </button>
-        <button id="drawForgeBtn" class="draw-btn featured" disabled>
+        <button id="drawForgeBtn" type="button" class="draw-btn featured selected" data-draw-type="forge" role="radio" aria-checked="true">
+          <span class="draw-check" aria-hidden="true">✓</span>
           <span class="draw-name">Ethereal Forge</span>
           <span class="draw-price">1 π</span>
           <span class="draw-odds">Rare 55 · Epic 30<br>Legendary 12 · Ethereal 3%</span>
         </button>
-        <button id="drawPackBtn" class="draw-btn" disabled>
+        <button id="drawPackBtn" type="button" class="draw-btn" data-draw-type="pack10" role="radio" aria-checked="false">
+          <span class="draw-check" aria-hidden="true">✓</span>
           <span class="draw-name">10-pack</span>
           <span class="draw-price">9 π</span>
           <span class="draw-odds">Forge rates ×10<br>≥1 Legendary guaranteed</span>
         </button>
       </div>
+      <p id="drawSelection" class="draw-selection" aria-live="polite"></p>
+      <button id="drawBuyBtn" type="button" class="btn primary big draw-buy" disabled>Buy Ethereal Forge — 1 π</button>
       <p id="drawMsg" class="msg" aria-live="polite"></p>
-      <p class="fineprint">Sandbox mode: test payments move no real Pi. Buttons stay disabled until the Pi SDK is ready in Pi Browser, and every payment asks you to confirm first.</p>
+      <p class="fineprint">Sandbox mode: test payments move no real Pi. The Buy button stays disabled until the Pi SDK is ready in Pi Browser, and every payment asks you to confirm first.</p>
     </section>
 
     </div>

@@ -35,7 +35,9 @@
  *   - Check-in: +50 pts, +10 per streak day (cap +70), +1 part. Streak day 3 -> Rare,
  *     day 7 -> Epic, day 14 -> Legendary. Miss a day -> streak resets to 1.
  *     After day 14, drops are random again (Common 60 / Rare 28 / Epic 12).
- *   - Merge: 2 identical parts -> 1 part, one rarity up. +25 pts, x2 if result Epic+.
+ *   - Merge: 2 identical parts -> 1 part, one rarity up, capped at Legendary
+ *     (Legendary/Ethereal cannot merge; Ethereal is forged, never merged).
+ *     +25 pts, x2 if result Epic+.
  *   - Battle: 1 free / UTC day. Preview the enemy first, 1 reroll per match,
  *     surrender (-25 pts, keep your parts) only after the reroll is used.
  *     Loser loses 1 random part to the winner.
@@ -278,12 +280,13 @@ function mergeParts(uid, username, { partIds, mergeId }) {
   if (!a || !b) return { error: 'both parts must be in your inventory' };
   if (a.id === b.id) return { error: 'cannot merge a part with itself' };
   if (a.type !== b.type || a.rarity !== b.rarity) return { error: 'parts must be identical (same type and rarity)' };
-  if (a.rarity === 'Ethereal') return { error: 'Ethereal is max — it cannot merge' };
+  if (a.rarity === 'Legendary') return { error: 'Legendary is the merge cap — Ethereal is forged with Blueprint Fragments, not merged', user: publicUser(u) };
+  if (a.rarity === 'Ethereal') return { error: 'Ethereal is max — it cannot merge', user: publicUser(u) };
   const resultRarity = RARITIES[rarityIndex(a.rarity) + 1];
   u.parts = u.parts.filter((p) => p.id !== a.id && p.id !== b.id);
   const result = makePart(a.type, resultRarity);
   u.parts.push(result);
-  const points = resultRarity === 'Epic' || resultRarity === 'Legendary' || resultRarity === 'Ethereal' ? 50 : 25;
+  const points = resultRarity === 'Epic' || resultRarity === 'Legendary' ? 50 : 25;
   u.points += points;
   usedMergeIds.add(mergeId);
   save();

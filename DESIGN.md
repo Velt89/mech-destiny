@@ -50,7 +50,9 @@ only on "Ok build it").
 ## Merge
 
 - 2 identical parts (same type + same rarity) → 1 part, one rarity up.
-  Ethereal is max and cannot merge.
+  **Merge caps at Legendary**: two Legendaries cannot merge into an Ethereal,
+  and Ethereal cannot merge. Ethereal is only forged (5 Blueprint Fragments
+  + 1 Legendary) or drawn — never merged.
 - Points: **+25 per merge, x2 if the result is Epic or higher**.
 - Needs an idempotency key (`mergeId`) — replaying it is rejected.
 

@@ -6,7 +6,8 @@ const { requireIdentity } = require('./_lib/auth');
 /**
  * POST /api/merge — merge 2 identical parts into 1 part, one rarity up.
  * Body: { uid, username?, partIds: [id, id], mergeId }
- * mergeId is an idempotency key: replaying it is rejected. Ethereal cannot merge.
+ * mergeId is an idempotency key: replaying it is rejected. Merge caps at
+ * Legendary — Legendary/Ethereal cannot merge (Ethereal is forged, never merged).
  */
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return methodNotAllowed(res, ['POST']);

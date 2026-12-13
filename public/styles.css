@@ -200,8 +200,7 @@ input[type=number] { width: 118px; }
 .streak-caption { color: var(--muted); font-size: .85rem; text-align: center; }
 
 /* ---------- part cards ---------- */
-#inventoryList { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .6rem; margin: .6rem 0; }
-#inventoryList > p { grid-column: 1 / -1; }
+#inventoryList { display: block; margin: .6rem 0; }
 .part-card {
   position: relative; display: block; cursor: pointer;
   border-radius: 15px; padding: .55rem .6rem .6rem;
@@ -594,3 +593,133 @@ body { padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px)); }
 @media (prefers-reduced-motion: reduce) {
   .view.active { animation: none; }
 }
+
+/* ---------- user-feedback fixes 2026-12-13 (forge buy, parts groups,
+   Ethereal form tiers, topbar fit) ---------- */
+/* Topbar: title must never truncate on a phone. */
+.topbar { gap: .5rem; padding: .6rem .7rem; }
+.brand h1 { font-size: 1.02rem; letter-spacing: .1em; }
+.badge { font-size: .66rem; letter-spacing: .08em; }
+
+/* Ethereal hero form: bigger winged art + crystal aura, tiered by count. */
+.hero-aura {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background:
+    radial-gradient(55% 42% at 50% 46%, rgba(34, 211, 238, .34), transparent 70%),
+    radial-gradient(38% 30% at 50% 40%, rgba(232, 121, 249, .34), transparent 72%);
+  transition: opacity .6s ease;
+}
+.hero.ethereal-form .hero-aura { opacity: .75; animation: aura-pulse 2.6s ease-in-out infinite; }
+.hero.ethereal-tier-2 .hero-aura { opacity: .95; }
+.hero.ethereal-tier-3 .hero-aura {
+  opacity: 1;
+  background:
+    radial-gradient(62% 48% at 50% 44%, rgba(34, 211, 238, .5), transparent 72%),
+    radial-gradient(44% 34% at 50% 38%, rgba(232, 121, 249, .52), transparent 74%),
+    radial-gradient(2px 2px at 18% 30%, #a5f3fc 50%, transparent 51%),
+    radial-gradient(2px 2px at 82% 24%, #f5d0fe 50%, transparent 51%),
+    radial-gradient(2.5px 2.5px at 70% 58%, #a5f3fc 50%, transparent 51%),
+    radial-gradient(2px 2px at 28% 64%, #f5d0fe 50%, transparent 51%),
+    radial-gradient(3px 3px at 50% 16%, #fff 50%, transparent 51%);
+}
+@keyframes aura-pulse {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  50% { filter: brightness(1.35); transform: scale(1.04); }
+}
+.hero.ethereal-form { border-color: rgba(232, 121, 249, .75); box-shadow: 0 0 36px rgba(232, 121, 249, .5), 0 0 22px rgba(34, 211, 238, .45), 0 14px 30px rgba(0,0,0,.55); }
+.hero.ethereal-tier-3 { border-color: var(--magenta); box-shadow: 0 0 52px rgba(232, 121, 249, .75), 0 0 34px rgba(34, 211, 238, .65), 0 14px 30px rgba(0,0,0,.55); }
+.hero.ethereal-form .hero-mech {
+  height: 392px; bottom: 46px; max-width: 106%;
+  filter: drop-shadow(0 0 26px rgba(34, 211, 238, .75)) drop-shadow(0 0 44px rgba(232, 121, 249, .5));
+}
+.hero.ethereal-tier-3 .hero-mech {
+  height: 408px;
+  filter: drop-shadow(0 0 34px rgba(34, 211, 238, .95)) drop-shadow(0 0 58px rgba(232, 121, 249, .75));
+}
+.hero-form.ethereal { font-size: .8rem; padding: .34rem .85rem; border-width: 1.5px; }
+.hero.ethereal-tier-3 .hero-form.ethereal { animation: aura-pulse 1.8s ease-in-out infinite; }
+/* Arena own-mech: contain (wings uncropped) + glow + badge when Ethereal. */
+.stage.ethereal-form .fighter.me {
+  object-fit: contain; object-position: bottom center;
+  width: 64%; max-width: 270px; height: 330px; left: -7%;
+  filter: drop-shadow(0 0 24px rgba(34, 211, 238, .85)) drop-shadow(0 0 40px rgba(232, 121, 249, .55));
+}
+.stage.ethereal-tier-3 .fighter.me {
+  filter: drop-shadow(0 0 32px rgba(34, 211, 238, 1)) drop-shadow(0 0 54px rgba(232, 121, 249, .8));
+}
+.battle-form { top: 64px; left: 10px; z-index: 4; }
+.battle-form[hidden] { display: none; }
+
+/* Parts: sort control, rarity groups, compact 2-col cards, sticky merge. */
+.parts-controls { display: flex; align-items: center; gap: .55rem; margin: .65rem 0 .2rem; }
+.parts-sort-label { font-weight: 800; color: #ddd6fe; font-size: .9rem; white-space: nowrap; }
+.parts-controls select { flex: 0 1 190px; padding: .5rem .6rem; font-size: .95rem; }
+.part-group { margin: .7rem 0; border-radius: 15px; border: 1.5px solid var(--r-common); background: rgba(8, 4, 28, .45); overflow: hidden; }
+.part-group.rarity-rare { border-color: rgba(56, 189, 248, .65); }
+.part-group.rarity-epic { border-color: rgba(192, 132, 252, .7); }
+.part-group.rarity-legendary { border-color: rgba(251, 191, 36, .75); }
+.part-group.rarity-ethereal { border-color: rgba(34, 211, 238, .8); box-shadow: 0 0 18px rgba(34, 211, 238, .35), 0 0 26px rgba(232, 121, 249, .25); }
+.part-group-head {
+  width: 100%; display: flex; align-items: center; gap: .55rem; cursor: pointer;
+  padding: .55rem .75rem; border: none; background: rgba(20, 14, 54, .75); color: var(--ink);
+  font: inherit; text-align: left;
+}
+.pg-name { font-weight: 900; letter-spacing: .14em; text-transform: uppercase; font-size: .85rem; }
+.part-group.rarity-common .pg-name { color: var(--r-common); }
+.part-group.rarity-rare .pg-name { color: var(--r-rare); }
+.part-group.rarity-epic .pg-name { color: var(--r-epic); }
+.part-group.rarity-legendary .pg-name { color: var(--r-legendary); }
+.part-group.rarity-ethereal .pg-name { color: var(--cyan); text-shadow: 0 0 10px rgba(232, 121, 249, .8); }
+.pg-count { font-weight: 900; color: #fff; background: rgba(124, 58, 237, .5); border-radius: 999px; padding: .05rem .55rem; font-size: .8rem; }
+.pg-best { flex: 1; min-width: 0; color: var(--muted); font-size: .74rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.pg-chevron { font-size: 1rem; color: #a5f3fc; flex: none; }
+.part-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; padding: .6rem; }
+.part-grid[hidden] { display: none; }
+#inventoryList .part-card { padding: .5rem .45rem .55rem; }
+#inventoryList .part-card .part-icon { width: 56px; height: 56px; border-radius: 12px; }
+#inventoryList .part-card .part-type { font-size: .95rem; }
+#inventoryList .part-card .part-stats { gap: .4rem; font-size: .74rem; flex-wrap: wrap; }
+#inventoryList .part-card .part-ability { font-size: .7rem; }
+#inventoryList .part-card .equip-btn { font-size: .78rem; padding: .38rem .35rem; }
+.part-card.merge-locked { cursor: not-allowed; }
+.part-card .part-check.locked { font-size: .72rem; background: rgba(0,0,0,.6); border-color: rgba(251,191,36,.7); }
+.merge-bar {
+  position: sticky; bottom: calc(96px + env(safe-area-inset-bottom, 0px)); z-index: 30;
+  margin-top: .8rem; padding: .55rem .65rem; border-radius: 15px;
+  background: rgba(10, 6, 32, .92); border: 1.5px solid var(--glass-line);
+  box-shadow: 0 10px 26px rgba(0,0,0,.55); backdrop-filter: blur(6px);
+}
+.merge-bar .btn { flex: 1; }
+
+/* Forge draw packs: selectable cards + explicit Buy button. */
+.draw-btn { position: relative; }
+.draw-btn .draw-check {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font-size: .8rem; font-weight: 900; color: transparent;
+  border: 2px solid rgba(255,255,255,.4); background: rgba(0,0,0,.4);
+}
+.draw-btn.selected {
+  border-color: var(--cyan); transform: translateY(-3px);
+  box-shadow: 0 0 0 2px rgba(34,211,238,.85), 0 0 24px rgba(34,211,238,.65), 0 0 34px rgba(232,121,249,.35);
+  background: linear-gradient(170deg, rgba(88, 28, 135, .95), rgba(12, 20, 60, .97));
+}
+.draw-btn.selected .draw-check { background: var(--cyan); color: #082f3a; border-color: var(--cyan); }
+.draw-selection { text-align: center; font-weight: 800; color: #a5f3fc; margin: .55rem 0 .5rem; }
+.draw-buy { letter-spacing: .03em; }
+
+@media (max-width: 420px) {
+  .topbar { gap: .42rem; padding: .55rem .6rem; }
+  .brand h1 { font-size: .94rem; letter-spacing: .07em; }
+  .badge { font-size: .6rem; padding: .16rem .42rem; }
+  .hero.ethereal-form .hero-mech { height: 356px; }
+  .hero.ethereal-tier-3 .hero-mech { height: 370px; }
+  .stage.ethereal-form .fighter.me { height: 306px; }
+  .pg-best { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero.ethereal-form .hero-aura, .hero.ethereal-tier-3 .hero-form.ethereal { animation: none; }
+}
+.part-card .part-check.locked svg { width: 14px; height: 14px; fill: none; stroke: #fbbf24; stroke-width: 2.2; stroke-linecap: round; }
+.draw-btn { padding-top: 1.15rem; }
+.draw-btn .draw-check { width: 20px; height: 20px; top: 5px; right: 5px; }

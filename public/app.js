@@ -105,17 +105,18 @@ const sfx = (() => {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return null;
         ctx = new AC();
-        master = ctx.createGain();
-        master.gain.value = 0.5;
-        master.connect(ctx.destination);
+        master = makeMasterChain(ctx);
       }
       if (ctx.state === 'suspended') ctx.resume();
       return ctx;
     } catch (e) { return null; }
   }
 
-  function tone(freq, { dur = 0.15, type = 'sine', gain = 0.25, slideTo = null, delay = 0 } = {}) {
+  function tone(freq, opts = {}) {
     const ac = ensure(); if (!ac) return;
+    toneOn(ac, master, freq, opts);
+  }
+  function toneOn(ac, dest, freq, { dur = 0.15, type = 'sine', gain = 0.25, slideTo = null, delay = 0 } = {}) {
     const t0 = ac.currentTime + delay;
     const osc = ac.createOscillator();
     const g = ac.createGain();
@@ -124,12 +125,15 @@ const sfx = (() => {
     if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
     g.gain.setValueAtTime(gain, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g); g.connect(master);
+    osc.connect(g); g.connect(dest);
     osc.start(t0); osc.stop(t0 + dur + 0.02);
   }
 
-  function noise({ dur = 0.2, gain = 0.3, filterType = 'lowpass', from = 3000, to = null, delay = 0, q = 0.8 } = {}) {
+  function noise(opts = {}) {
     const ac = ensure(); if (!ac) return;
+    noiseOn(ac, master, opts);
+  }
+  function noiseOn(ac, dest, { dur = 0.2, gain = 0.3, filterType = 'lowpass', from = 3000, to = null, delay = 0, q = 0.8 } = {}) {
     const t0 = ac.currentTime + delay;
     const len = Math.max(1, Math.floor(ac.sampleRate * dur));
     const buffer = ac.createBuffer(1, len, ac.sampleRate);
@@ -144,32 +148,176 @@ const sfx = (() => {
     const g = ac.createGain();
     g.gain.setValueAtTime(gain, t0);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(filter); filter.connect(g); g.connect(master);
+    src.connect(filter); filter.connect(g); g.connect(dest);
     src.start(t0);
   }
 
   const vary = (base) => base * (0.92 + Math.random() * 0.16); // hits never sound identical
 
   // ---------- background music (synthesized loop, no audio files) ----------
-  // "Cosmic forge" loop: D minor, 72 BPM, 4-bar progression Dm–B♭–F–A.
-  // Layers: detuned saw pad through a lowpass, pulsing sine/triangle bass,
-  // sparse minor-key arpeggio with feedback delay, quiet metallic ticks.
-  // Scheduled a bar at a time with a lookahead timer; every oscillator is
-  // stopped and disconnected, persistent nodes are created once. Arena tab
-  // raises arp/tick/bass layer gains (intensity), nothing else changes.
+  // "Neon Drive v2" (user-approved by ear 2026-12-14, replacing Cosmic
+  // Forge): synthwave, F# minor, 116 BPM, 8-bar loop F#m-D-A-E x2.
+  // Driving 8th bass (saw + sub), 16th arp with dotted-eighth echo
+  // (octave lift in bars 5-8), four-on-floor kick, clap-layered snare,
+  // open offbeat hats, lead motif from bar 3 with octave doubling.
+  // Arena tab adds an offbeat kick + layer lift, applied exactly at the
+  // next bar boundary. The engine is context-agnostic (createBgmEngine)
+  // so the exact same scheduler renders offline (bgmRenderOffline/Wav).
+  const BGM_TEMPO = 116;
+  const BGM_BEAT = 60 / BGM_TEMPO;
+  const BGM_BAR = BGM_BEAT * 4;
+  const BGM_OUT_GAIN = 0.95; // with master 0.76 = approved render level
+  const BGM_CHORDS = [
+    [42, [54, 57, 61]], // F#m
+    [38, [50, 54, 57]], // D
+    [45, [57, 61, 64]], // A
+    [40, [52, 56, 59]], // E
+    [42, [54, 57, 61]], // F#m
+    [38, [50, 54, 57]], // D
+    [45, [57, 61, 64]], // A
+    [40, [52, 56, 59]], // E
+  ];
+  // Lead motif [midi, beats]: starts bar 3 (beat 8 of 32), spans 22 beats.
+  const BGM_LEAD = (() => {
+    const notes = [[66, 1], [69, 1], [73, 2], [71, 1], [69, 1], [66, 2], [64, 1],
+      [66, 1], [69, 2], [73, 1], [76, 1], [73, 2], [71, 1], [69, 1], [66, 4]];
+    let beat = 8;
+    return notes.map(([midi, beats]) => {
+      const n = { beat, midi, beats };
+      beat += beats;
+      return n;
+    });
+  })();
+  const bgmMidi = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+  function createBgmEngine(ac, destination) {
+    const out = ac.createGain(); out.gain.value = 0; out.connect(destination);
+    const layer = (value = 1) => { const g = ac.createGain(); g.gain.value = value; g.connect(out); return g; };
+    const drumGain = layer(); const bassGain = layer(); const padGain = layer();
+    const arpGain = layer(); const leadGain = layer();
+    // Dotted-eighth feedback delay: arp + lead send straight in, wet to out.
+    const delay = ac.createDelay(1); delay.delayTime.value = BGM_BEAT * 0.75;
+    const feedback = ac.createGain(); feedback.gain.value = 0.34;
+    const wet = ac.createGain(); wet.gain.value = 0.25;
+    delay.connect(feedback); feedback.connect(delay);
+    delay.connect(wet); wet.connect(out);
+    const noiseBuffer = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.5), ac.sampleRate);
+    const nd = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+    // Approved-render voice: 10 ms linear attack, exponential decay.
+    function tone(midi, t, dur, type, gain, dest) {
+      const osc = ac.createOscillator(); const g = ac.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(bgmMidi(midi), t);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(g); g.connect(dest);
+      osc.onended = () => { osc.disconnect(); g.disconnect(); };
+      osc.start(t); osc.stop(t + dur + 0.05);
+    }
+    function noiseHit(t, dur, gain, type, freq, q = 0.8) {
+      const src = ac.createBufferSource(); src.buffer = noiseBuffer;
+      const filter = ac.createBiquadFilter();
+      filter.type = type; filter.frequency.value = freq; filter.Q.value = q;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(filter); filter.connect(g); g.connect(drumGain);
+      src.onended = () => { src.disconnect(); filter.disconnect(); g.disconnect(); };
+      src.start(t, Math.random() * 0.2); src.stop(t + dur + 0.03);
+    }
+    function kick(t, peak = 0.9) {
+      const osc = ac.createOscillator(); const g = ac.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(150, t);
+      osc.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      osc.connect(g); g.connect(drumGain);
+      osc.onended = () => { osc.disconnect(); g.disconnect(); };
+      osc.start(t); osc.stop(t + 0.3);
+    }
+
+    function scheduleBar(t, idx, intensity) {
+      const bar = ((idx % 8) + 8) % 8;
+      const [root, tones] = BGM_CHORDS[bar];
+      const arena = intensity === 'arena';
+      const lift = bar >= 4 ? 12 : 0;
+      // --- pad: detuned saws through 1100 Hz lowpass ---
+      tones.forEach((m) => [-6, 6].forEach((det) => {
+        const osc = ac.createOscillator(); const g = ac.createGain();
+        const f = ac.createBiquadFilter();
+        osc.type = 'sawtooth'; osc.frequency.value = bgmMidi(m); osc.detune.value = det;
+        f.type = 'lowpass'; f.frequency.value = 1100;
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(0.045, t + 0.4);
+        g.gain.setValueAtTime(0.045, t + BGM_BAR - 0.3);
+        g.gain.linearRampToValueAtTime(0, t + BGM_BAR);
+        osc.connect(f); f.connect(g); g.connect(padGain);
+        osc.onended = () => { osc.disconnect(); f.disconnect(); g.disconnect(); };
+        osc.start(t); osc.stop(t + BGM_BAR + 0.05);
+      }));
+      for (let s = 0; s < 16; s++) {
+        const tt = t + s * BGM_BEAT * 0.25;
+        if (s % 4 === 0) kick(tt);
+        if (arena && s === 14) kick(tt, 0.45); // offbeat push into next bar
+        if (s === 4 || s === 12) { // snare + clap layer + body
+          noiseHit(tt, 0.16, 0.38, 'bandpass', 1900, 0.7);
+          noiseHit(tt + 0.012, 0.12, 0.22, 'bandpass', 2600, 1.2);
+          tone(64, tt, 0.09, 'triangle', 0.16, drumGain);
+        }
+        if (s % 4 === 2) noiseHit(tt, 0.09, 0.20, 'highpass', 7000); // open hat
+        if (s % 2 === 1) noiseHit(tt, 0.035, 0.09, 'highpass', 9000); // closed 16ths
+        if (s % 2 === 0) { // driving 8th bass: saw + sub sine
+          tone(root + 12 + (s % 8 === 6 ? 12 : 0), tt, BGM_BEAT * 0.46, 'sawtooth', 0.16, bassGain);
+          tone(root, tt, BGM_BEAT * 0.46, 'sine', 0.30, bassGain);
+        }
+        const arp = tones[s % 3] + 12 + lift + (s % 8 === 7 ? 12 : 0);
+        tone(arp, tt, BGM_BEAT * 0.225, 'square', 0.07, delay);
+        tone(arp, tt, BGM_BEAT * 0.225, 'square', 0.045, arpGain);
+      }
+      // --- lead notes whose start falls in this bar (timeline mod 32) ---
+      BGM_LEAD.forEach(({ beat, midi, beats }) => {
+        if (Math.floor(beat / 4) !== bar) return;
+        const tt = t + (beat % 4) * BGM_BEAT;
+        const dur = BGM_BEAT * beats * 0.95;
+        tone(midi, tt, dur, 'square', 0.11, delay);
+        tone(midi, tt, dur, 'square', 0.09, leadGain);
+        tone(midi - 12, tt, dur, 'triangle', 0.07, leadGain);
+        tone(midi + 12, tt, dur, 'square', 0.045, delay);
+      });
+    }
+
+    function setIntensityGains(intensity, t) {
+      const arena = intensity === 'arena';
+      const ramp = (param, v) => {
+        param.cancelScheduledValues(t);
+        param.setValueAtTime(param.value, t);
+        param.linearRampToValueAtTime(v, t + 0.35);
+      };
+      ramp(drumGain.gain, arena ? 1.05 : 1);
+      ramp(bassGain.gain, arena ? 1.05 : 1);
+      ramp(padGain.gain, 1);
+      ramp(arpGain.gain, arena ? 1.2 : 1);
+      ramp(leadGain.gain, arena ? 1.2 : 1);
+      ramp(wet.gain, arena ? 0.29 : 0.25);
+    }
+    return { out, scheduleBar, setIntensityGains };
+  }
+
+  // Master chain shared by live + offline renders: gain -> compressor -> out.
+  function makeMasterChain(ac) {
+    const input = ac.createGain(); input.gain.value = 0.76;
+    const comp = ac.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.ratio.value = 8;
+    comp.attack.value = 0.003; comp.release.value = 0.24;
+    input.connect(comp); comp.connect(ac.destination);
+    return input;
+  }
+
   const bgm = (() => {
-    const TEMPO = 72;
-    const BEAT = 60 / TEMPO;
-    const BAR = BEAT * 4;
-    // [rootMidi, [chordToneMidis]] per bar
-    const CHORDS = [
-      [38, [50, 53, 57]], // Dm
-      [34, [46, 50, 53]], // Bb
-      [41, [53, 57, 60]], // F
-      [33, [45, 49, 52]], // A (tension back to Dm)
-    ];
-    const midi = (m) => 440 * Math.pow(2, (m - 69) / 12);
-    let nodes = null; // persistent graph, built once
+    let engine = null;
     let playing = false;
     let pausedHidden = false;
     let timer = null;
@@ -177,122 +325,38 @@ const sfx = (() => {
     let barIndex = 0;
     let scheduledBars = 0;
     let intensity = 'normal';
-
-    function build(ac) {
-      if (nodes) return nodes;
-      const out = ac.createGain(); out.gain.value = 0; out.connect(master);
-      const padFilter = ac.createBiquadFilter();
-      padFilter.type = 'lowpass'; padFilter.frequency.value = 850; padFilter.Q.value = 0.6;
-      const padGain = ac.createGain(); padGain.gain.value = 1;
-      padFilter.connect(padGain); padGain.connect(out);
-      const bassGain = ac.createGain(); bassGain.gain.value = 1; bassGain.connect(out);
-      const arpGain = ac.createGain(); arpGain.gain.value = 1;
-      const delay = ac.createDelay(1); delay.delayTime.value = BEAT * 0.75;
-      const feedback = ac.createGain(); feedback.gain.value = 0.32;
-      const delayFilter = ac.createBiquadFilter();
-      delayFilter.type = 'lowpass'; delayFilter.frequency.value = 2400;
-      arpGain.connect(out);
-      arpGain.connect(delay); delay.connect(delayFilter); delayFilter.connect(feedback);
-      feedback.connect(delay); delayFilter.connect(out);
-      const tickGain = ac.createGain(); tickGain.gain.value = 1; tickGain.connect(out);
-      const tickFilter = ac.createBiquadFilter();
-      tickFilter.type = 'bandpass'; tickFilter.frequency.value = 5200; tickFilter.Q.value = 2.4;
-      tickFilter.connect(tickGain);
-      const noiseBuffer = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.08), ac.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-      nodes = { out, padFilter, padGain, bassGain, arpGain, tickGain, tickFilter, noiseBuffer };
-      return nodes;
-    }
-
-    function note(ac, freq, t, dur, type, gain, dest, detune = 0) {
-      const osc = ac.createOscillator();
-      const g = ac.createGain();
-      osc.type = type; osc.frequency.value = freq; osc.detune.value = detune;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.09, dur * 0.3));
-      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      osc.connect(g); g.connect(dest);
-      osc.onended = () => { osc.disconnect(); g.disconnect(); };
-      osc.start(t); osc.stop(t + dur + 0.05);
-    }
-
-    function tick(ac, t, gain) {
-      const src = ac.createBufferSource();
-      src.buffer = nodes.noiseBuffer;
-      const g = ac.createGain();
-      g.gain.setValueAtTime(gain, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
-      src.connect(g); g.connect(nodes.tickFilter);
-      src.onended = () => { src.disconnect(); g.disconnect(); };
-      src.start(t); src.stop(t + 0.08);
-    }
-
-    function scheduleBar(ac, t, idx) {
-      const [root, tones] = CHORDS[idx % CHORDS.length];
-      // Pad: chord tones, two detuned saws each, slow swell across the bar.
-      tones.forEach((m) => {
-        [-7, 7].forEach((det) => {
-          const osc = ac.createOscillator();
-          const g = ac.createGain();
-          osc.type = 'sawtooth'; osc.frequency.value = midi(m); osc.detune.value = det;
-          g.gain.setValueAtTime(0.0001, t);
-          g.gain.exponentialRampToValueAtTime(0.028, t + BAR * 0.32);
-          g.gain.setValueAtTime(0.028, t + BAR * 0.72);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + BAR + 0.15);
-          osc.connect(g); g.connect(nodes.padFilter);
-          osc.onended = () => { osc.disconnect(); g.disconnect(); };
-          osc.start(t); osc.stop(t + BAR + 0.2);
-        });
-      });
-      // Bass pulse: root, with an octave lift late in the bar.
-      const bassSteps = intensity === 'arena' ? [0, 1, 2, 2.5, 3.5] : [0, 2, 3.5];
-      bassSteps.forEach((step, i) => {
-        const m = root + (i === bassSteps.length - 1 ? 12 : 0);
-        note(ac, midi(m), t + step * BEAT, BEAT * 0.92, 'triangle', 0.17, nodes.bassGain);
-        note(ac, midi(m - 12), t + step * BEAT, BEAT * 0.92, 'sine', 0.1, nodes.bassGain);
-      });
-      // Arpeggio: chord tones + octave, sparse normally, denser in Arena.
-      const arpPattern = [0, 1, 2, 1, 0, 2, 1, 2];
-      const arpOn = intensity === 'arena'
-        ? [1, 1, 1, 1, 1, 1, 1, 1]
-        : [1, 0, 1, 1, 0, 1, 0, 1];
-      arpPattern.forEach((toneIdx, step) => {
-        if (!arpOn[step]) return;
-        const m = tones[toneIdx] + 12 + (step === 6 ? 12 : 0);
-        note(ac, midi(m), t + step * BEAT * 0.5, BEAT * 0.55, 'triangle', 0.045, nodes.arpGain);
-      });
-      // Metallic ticks on offbeats (forge hammer, far away).
-      [1, 3, 5, 7].forEach((step) => tick(ac, t + step * BEAT * 0.5, 0.014));
-      if (intensity === 'arena') [0, 2, 4, 6].forEach((step) => tick(ac, t + step * BEAT * 0.5, 0.007));
-      scheduledBars += 1;
-    }
-
-    function schedule() {
-      const ac = ensure(); if (!ac || !playing) return;
-      while (nextBarTime < ac.currentTime + 0.7) {
-        scheduleBar(ac, nextBarTime, barIndex);
-        barIndex += 1;
-        nextBarTime += BAR;
-      }
-    }
+    let pendingIntensity = null;
 
     function rampOut(ac, value, seconds = 0.6) {
       const t = ac.currentTime;
-      nodes.out.gain.cancelScheduledValues(t);
-      nodes.out.gain.setValueAtTime(nodes.out.gain.value, t);
-      nodes.out.gain.linearRampToValueAtTime(value, t + seconds);
+      engine.out.gain.cancelScheduledValues(t);
+      engine.out.gain.setValueAtTime(engine.out.gain.value, t);
+      engine.out.gain.linearRampToValueAtTime(value, t + seconds);
     }
-
+    function schedule() {
+      const ac = ensure(); if (!ac || !playing || !engine) return;
+      while (nextBarTime < ac.currentTime + 0.7) {
+        if (pendingIntensity && pendingIntensity !== intensity) {
+          intensity = pendingIntensity; // lands exactly on a bar boundary
+          engine.setIntensityGains(intensity, nextBarTime);
+        }
+        pendingIntensity = null;
+        engine.scheduleBar(nextBarTime, barIndex, intensity);
+        barIndex += 1;
+        scheduledBars += 1;
+        nextBarTime += BGM_BAR;
+      }
+    }
     return {
       start() {
         if (muted || document.hidden || playing) return;
         const ac = ensure(); if (!ac) return;
-        build(ac);
+        if (!engine) engine = createBgmEngine(ac, master);
+        engine.setIntensityGains(intensity, ac.currentTime);
         playing = true;
         pausedHidden = false;
         nextBarTime = ac.currentTime + 0.08;
-        rampOut(ac, 1, 1.2);
+        rampOut(ac, BGM_OUT_GAIN, 0.9);
         schedule();
         timer = setInterval(schedule, 200);
       },
@@ -300,7 +364,7 @@ const sfx = (() => {
         if (timer) clearInterval(timer);
         timer = null;
         playing = false;
-        if (ctx && nodes) rampOut(ctx, 0, 0.35);
+        if (ctx && engine) rampOut(ctx, 0, 0.3);
       },
       onVisibility(hidden) {
         if (hidden) {
@@ -310,28 +374,68 @@ const sfx = (() => {
         }
       },
       setIntensity(name) {
-        intensity = name === 'arena' ? 'arena' : 'normal';
-        if (!ctx || !nodes) return;
-        const t = ctx.currentTime;
-        const ramp = (param, value) => {
-          param.cancelScheduledValues(t);
-          param.setValueAtTime(param.value, t);
-          param.linearRampToValueAtTime(value, t + 0.8);
-        };
-        ramp(nodes.arpGain.gain, intensity === 'arena' ? 1.8 : 1);
-        ramp(nodes.tickGain.gain, intensity === 'arena' ? 2.4 : 1);
-        ramp(nodes.bassGain.gain, intensity === 'arena' ? 1.3 : 1);
+        pendingIntensity = name === 'arena' ? 'arena' : 'normal';
+        if (!playing) intensity = pendingIntensity;
       },
       state() {
         return {
           playing, pausedHidden, muted, intensity,
           ctxState: ctx ? ctx.state : 'none',
-          tempo: TEMPO, key: 'D minor', progression: 'Dm-Bb-F-A',
-          scheduledBars, barIndex,
+          tempo: BGM_TEMPO, key: 'F# minor', progression: 'F#m-D-A-E-F#m-D-A-E',
+          loopBars: 8, scheduledBars, barIndex,
         };
       },
     };
   })();
+
+  // Offline measurement renders (same engine + master chain as live).
+  function bufferStats(buffer, startSec, endSec) {
+    const sr = buffer.sampleRate;
+    const a = Math.max(0, Math.floor(startSec * sr));
+    const b = Math.min(buffer.length, Math.floor(endSec * sr));
+    let sum = 0; let peak = 0; let n = 0;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const d = buffer.getChannelData(ch);
+      for (let i = a; i < b; i++) { sum += d[i] * d[i]; const v = Math.abs(d[i]); if (v > peak) peak = v; n++; }
+    }
+    const rms = n ? Math.sqrt(sum / n) : 0;
+    const db = (v) => (v > 0 ? 20 * Math.log10(v) : -Infinity);
+    return { rmsDb: +db(rms).toFixed(2), peakDb: +db(peak).toFixed(2) };
+  }
+  async function bgmRenderOffline(intensity = 'normal') {
+    const bars = 16; // two full loops; analyse the second (steady state)
+    const dur = bars * BGM_BAR + 0.5;
+    const ac = new OfflineAudioContext(2, Math.ceil(44100 * dur), 44100);
+    const masterIn = makeMasterChain(ac);
+    const engine = createBgmEngine(ac, masterIn);
+    engine.out.gain.value = BGM_OUT_GAIN;
+    engine.setIntensityGains(intensity, 0);
+    for (let i = 0; i < bars; i++) engine.scheduleBar(i * BGM_BAR, i, intensity);
+    const buffer = await ac.startRendering();
+    const loopStart = 8 * BGM_BAR;
+    const barRmsDb = [];
+    for (let i = 0; i < 8; i++) {
+      barRmsDb.push(bufferStats(buffer, loopStart + i * BGM_BAR, loopStart + (i + 1) * BGM_BAR).rmsDb);
+    }
+    return {
+      intensity, tempo: BGM_TEMPO, loopSeconds: +(8 * BGM_BAR).toFixed(2),
+      steady: bufferStats(buffer, loopStart, 16 * BGM_BAR),
+      barRmsDb,
+      loopBoundary: {
+        before250ms: bufferStats(buffer, loopStart - 0.25, loopStart),
+        after250ms: bufferStats(buffer, loopStart, loopStart + 0.25),
+      },
+    };
+  }
+  async function sfxHitRenderOffline() {
+    const ac = new OfflineAudioContext(2, 44100, 44100);
+    const masterIn = makeMasterChain(ac);
+    noiseOn(ac, masterIn, { dur: 0.22, gain: 0.42, filterType: 'lowpass', from: 2600, to: 220 });
+    toneOn(ac, masterIn, 105, { dur: 0.3, gain: 0.4, slideTo: 44 });
+    noiseOn(ac, masterIn, { dur: 0.1, gain: 0.18, filterType: 'bandpass', from: 3200, q: 3, delay: 0.02 });
+    const buffer = await ac.startRendering();
+    return { hit1s: bufferStats(buffer, 0, 1), hitFirst300ms: bufferStats(buffer, 0, 0.3) };
+  }
 
   return {
     get muted() { return muted; },
@@ -346,6 +450,43 @@ const sfx = (() => {
     bgmVisibility(hidden) { bgm.onVisibility(hidden); },
     bgmIntensity(name) { bgm.setIntensity(name); },
     bgmState() { return bgm.state(); },
+    bgmRenderOffline(intensity) { return bgmRenderOffline(intensity); },
+    // Render one steady-state loop (second of two) as a base64 WAV for listening/QA.
+    async bgmRenderWav(intensity = 'normal') {
+      const bars = 16;
+      const dur = bars * BGM_BAR + 0.5;
+      const ac = new OfflineAudioContext(2, Math.ceil(44100 * dur), 44100);
+      const masterIn = makeMasterChain(ac);
+      const engine = createBgmEngine(ac, masterIn);
+      engine.out.gain.value = BGM_OUT_GAIN;
+      engine.setIntensityGains(intensity, 0);
+      for (let i = 0; i < bars; i++) engine.scheduleBar(i * BGM_BAR, i, intensity);
+      const buffer = await ac.startRendering();
+      const sr = buffer.sampleRate;
+      const start = Math.floor(8 * BGM_BAR * sr);
+      const frames = Math.floor(8 * BGM_BAR * sr);
+      const chans = [buffer.getChannelData(0), buffer.getChannelData(1)];
+      const bytes = 44 + frames * 4;
+      const ab = new ArrayBuffer(bytes);
+      const v = new DataView(ab);
+      const wstr = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+      wstr(0, 'RIFF'); v.setUint32(4, bytes - 8, true); wstr(8, 'WAVEfmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+      v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+      wstr(36, 'data'); v.setUint32(40, frames * 4, true);
+      let o = 44;
+      for (let i = 0; i < frames; i++) {
+        for (let ch = 0; ch < 2; ch++) {
+          const s = Math.max(-1, Math.min(1, chans[ch][start + i]));
+          v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true); o += 2;
+        }
+      }
+      const u8 = new Uint8Array(ab);
+      let bin = '';
+      for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return { intensity, seconds: +(frames / sr).toFixed(2), wavBase64: btoa(bin) };
+    },
+    sfxHitRenderOffline() { return sfxHitRenderOffline(); },
     tap() { tone(vary(660), { dur: 0.06, type: 'square', gain: 0.07, slideTo: 520 }); },
     checkin() { tone(880, { dur: 0.16, gain: 0.22 }); tone(1318, { dur: 0.24, gain: 0.22, delay: 0.11 }); },
     merge() {

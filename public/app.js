@@ -672,10 +672,10 @@ async function initPi() {
     try {
       window.Pi.init({ version: '2.0', sandbox: state.sandbox });
       state.piReady = true;
-      $('piStatusTitle').textContent = 'Pi Browser detected';
+      $('piStatusTitle').textContent = 'Pi SDK loaded';
       $('piStatusText').textContent = state.sandbox
-        ? 'Pi SDK ready in Sandbox mode — sign in to test auth and payments without moving real Pi.'
-        : 'Pi SDK ready (live mode). Payments move real Pi — only after Sandbox testing passes.';
+        ? 'Pi SDK ready in Sandbox mode — sign in inside Pi Browser to test auth and payments without moving real Pi.'
+        : 'Pi SDK ready (live mode) — sign in inside Pi Browser. Payments move real Pi.';
       $('signInBtn').disabled = false;
     } catch (e) {
       $('piStatusTitle').textContent = 'Pi SDK failed to initialise';
